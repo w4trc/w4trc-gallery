@@ -39,6 +39,17 @@ export async function previewResponse(env, bytes) {
   return result.response({ headers: { "Cache-Control": "private, max-age=3600" } });
 }
 
+/** Copies a photo's stored sizes to another album's folder. A missing size is skipped. */
+export async function copyPhotoFiles(env, fromAlbum, toAlbum, file) {
+  for (const size of Object.keys(SIZES)) {
+    const obj = await env.PHOTOS.get(photoKey(fromAlbum, size, file));
+    if (!obj) continue;
+    await env.PHOTOS.put(photoKey(toAlbum, size, file), await obj.arrayBuffer(), {
+      httpMetadata: { contentType: "image/webp", cacheControl: PUBLIC_CACHE },
+    });
+  }
+}
+
 /** Deletes the stored sizes of several photos in one call (R2 allows 1,000 keys). */
 export async function deletePhotoFiles(env, album, files) {
   const keys = files.flatMap((file) => Object.keys(SIZES).map((size) => photoKey(album, size, file)));
