@@ -44,6 +44,7 @@
     .photo-edit { background: var(--surface); border-radius: 8px; overflow: hidden; }
     .photo-edit img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
     .photo-edit .fields { padding: 0.5rem; }
+    .photo-edit .filename { font-size: 0.75rem; color: var(--muted); margin: 0 0 0.4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .photo-edit input { font-size: 0.8rem; padding: 0.35rem 0.5rem; margin-top: 0.2rem; }
     .photo-edit label { font-size: 0.75rem; margin-bottom: 0.4rem; color: var(--muted); }
     .photo-edit .row { display: flex; gap: 0.35rem; flex-wrap: wrap; }
@@ -121,6 +122,15 @@
     }
 
     const today = () => new Date().toISOString().slice(0, 10);
+    // A caption made from a photo's file name: "Field_Day-antenna.jpg" -> "Field Day antenna".
+    // Stored names lose the suffix "Add photos" gives them (-9f777cda). Returns '' for camera names like IMG_4521.
+    function captionFromName(p) {
+      let text = p.original_name ? p.original_name.replace(/\.[^.]*$/, '') : p.file.replace(/-[0-9a-f]{8}$/, '');
+      text = text.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!text || /^(img|dsc[nf]?|pxl|mvimg|photo|image|dcim|p)(\s*\d.*)?$/i.test(text) || /^[\d\s]+$/.test(text)) return '';
+      return text[0].toUpperCase() + text.slice(1);
+    }
+
     const thumbUrl = (slug, file) => `${photosUrl}/albums/${slug}/t/${file}.webp`;
 
     // ---- Sign in ----------------------------------------------------------
@@ -386,6 +396,8 @@
 
       const coverId = a.cover_photo_id ?? a.photos[0]?.id;
       const photos = a.photos.map((p, i) => {
+        // The submitted file's name if known, otherwise the gallery's stored name.
+        const name = p.original_name || `${p.file}.webp`;
         const alt = el('input', { value: p.alt, placeholder: 'Describe the photo' });
         const caption = el('input', { value: p.caption, placeholder: 'Shown under the photo' });
         const saveField = (name, input) => input.addEventListener('change', async () => {
@@ -394,6 +406,9 @@
         });
         saveField('alt', alt);
         saveField('caption', caption);
+        const fromName = captionFromName(p);
+        const useName = fromName && el('button', { type: 'button', className: 'ghost sm', textContent: 'Use file name', title: fromName,
+          onclick: () => { caption.value = fromName; caption.dispatchEvent(new Event('change')); } });
 
         const move = (dir) => async () => {
           const j = i + dir;
@@ -411,8 +426,10 @@
           el('a', { href: `${photosUrl}/albums/${a.slug}/d/${p.file}.webp`, target: '_blank' },
             el('img', { src: thumbUrl(a.slug, p.file), alt: p.alt, loading: 'lazy' })),
           el('div', { className: 'fields' },
+            el('p', { className: 'filename', title: name, textContent: name }),
             el('label', {}, 'Alt text', alt),
             el('label', {}, 'Caption', caption),
+            useName && el('div', { className: 'row', style: 'margin-bottom:0.4rem' }, useName),
             el('div', { className: 'row' },
               btn('←', move(-1)), btn('→', move(1)),
               p.id === coverId
@@ -458,6 +475,20 @@
         if (failed.length) flash(`Added ${added} of ${files.length}. Failed: ${failed.join('; ')}`);
       });
 
+      // Fills every empty caption that has a usable file name.
+      const fillable = a.photos.filter((p) => !p.caption && captionFromName(p));
+      const fillBtn = fillable.length > 0 && el('button', { type: 'button', className: 'ghost sm',
+        textContent: `Fill ${fillable.length} empty caption${fillable.length === 1 ? '' : 's'} from file names`,
+        onclick: async () => {
+          if (!confirm(`Set ${fillable.length} empty caption${fillable.length === 1 ? '' : 's'} from the file names? You can edit them afterwards.`)) return;
+          fillBtn.disabled = true;
+          try {
+            await Promise.all(fillable.map((p) => api('PATCH', `/photos/${p.id}`, { caption: captionFromName(p) })));
+            await loadAlbums();
+            flash('Captions filled. Use “Publish changes” when you are done editing.');
+          } catch (err) { flash(err.message); fillBtn.disabled = false; }
+        } });
+
       const back = el('button', { type: 'button', className: 'ghost sm', textContent: '← All albums', onclick: () => { openAlbum = null; renderAlbums(); } });
       const delAlbum = el('button', { type: 'button', className: 'danger sm', textContent: 'Delete album', onclick: async () => {
         if (!confirm(`Delete “${a.title}” and all ${a.photos.length} of its photos? This can't be undone.`)) return;
@@ -471,7 +502,7 @@
         details,
         el('div', { className: 'actions', style: 'align-items:center' },
           el('h3', { textContent: `Photos (${a.photos.length})`, style: 'margin:0' }),
-          el('span', { style: 'flex:1' }), addStatus, addBtn, picker),
+          el('span', { style: 'flex:1' }), addStatus, fillBtn, addBtn, picker),
         a.photos.length
           ? el('div', { className: 'grid photo-grid' }, photos)
           : el('p', { className: 'muted', textContent: 'No photos yet. Click “Add photos”, or approve photos sent through /submit on the Review tab.' }),
