@@ -3,7 +3,7 @@
 The backend for the club photo gallery at [w4trc.org/gallery](https://w4trc.org/gallery/). One Cloudflare Worker that:
 
 - serves the public upload form at **`/submit`**
-- serves the admin page at **`/admin`**: approve submissions into albums, edit albums, captions and alt text, choose covers, reorder and delete photos
+- serves the admin page at **`/admin`**: approve submissions into albums, edit albums, captions and alt text, pin albums to the top, choose covers, reorder and delete photos
 - makes the gallery image sizes with the Images binding (640px thumbnail and 2048px display WebP, rotated upright, EXIF and GPS removed)
 - serves **`/api/gallery`**, the album list that w4trc.org reads when it builds
 - redirects old `gallery.w4trc.org/<album>/` (Hugo) links to `w4trc.org/gallery/<album>/`

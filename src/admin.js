@@ -127,7 +127,7 @@ export async function deleteSubmission(env, id) {
 /** GET /api/admin/albums: every album, published or not, with its photos */
 export async function listAlbums(env) {
   const [{ results: albums }, { results: photos }] = await env.DB.batch([
-    env.DB.prepare("SELECT * FROM albums ORDER BY date DESC, slug"),
+    env.DB.prepare("SELECT * FROM albums ORDER BY pinned DESC, date DESC, slug"),
     // original_name: the name the file had when it was added or submitted, if known.
     env.DB.prepare(
       `SELECT p.id, p.album_slug, p.file, p.width, p.height, p.alt, p.caption, p.sort,
@@ -151,6 +151,7 @@ function albumFields(body, { partial }) {
   }
   if ("description" in body) out.description = clean(body.description, 2000);
   if ("published" in body) out.published = body.published ? 1 : 0;
+  if ("pinned" in body) out.pinned = body.pinned ? 1 : 0;
   if ("cover_photo_id" in body) out.cover_photo_id = body.cover_photo_id == null ? null : Number(body.cover_photo_id);
   return out;
 }
@@ -170,7 +171,7 @@ export async function createAlbum(request, env) {
   return json({ slug });
 }
 
-/** PATCH /api/admin/albums/:slug  { title?, date?, description?, published?, cover_photo_id? } */
+/** PATCH /api/admin/albums/:slug  { title?, date?, description?, published?, pinned?, cover_photo_id? } */
 export async function updateAlbum(request, env, slug) {
   const fields = albumFields(await readJson(request), { partial: true });
   const cols = Object.keys(fields);
@@ -215,8 +216,8 @@ export async function finishRename(request, env, slug) {
   // One transaction; the new album row has to exist before photos point at it.
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO albums (slug, title, date, description, cover_photo_id, published, created_at)
-       SELECT ?, title, date, description, cover_photo_id, published, created_at FROM albums WHERE slug = ?`
+      `INSERT INTO albums (slug, title, date, description, cover_photo_id, published, pinned, created_at)
+       SELECT ?, title, date, description, cover_photo_id, published, pinned, created_at FROM albums WHERE slug = ?`
     ).bind(to, slug),
     env.DB.prepare("UPDATE photos SET album_slug = ? WHERE album_slug = ?").bind(to, slug),
     env.DB.prepare("DELETE FROM albums WHERE slug = ?").bind(slug),
