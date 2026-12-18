@@ -2,7 +2,18 @@
 // (checked in index.js before these run).
 
 import { deletePhotoFiles, previewResponse, publishPhoto } from "./images.js";
-import { HttpError, clean, isDate, isSlug, json, readJson, slugify } from "./lib.js";
+import {
+  ALLOWED_TYPES,
+  HttpError,
+  MAX_FILE_BYTES,
+  clean,
+  isDate,
+  isSlug,
+  json,
+  randomToken,
+  readJson,
+  slugify,
+} from "./lib.js";
 
 // ---- Submissions ----------------------------------------------------------
 
@@ -175,6 +186,37 @@ export async function deleteAlbum(env, slug) {
     env.DB.prepare("DELETE FROM albums WHERE slug = ?").bind(slug),
   ]);
   return json({ ok: true });
+}
+
+/**
+ * POST /api/admin/albums/:slug/photos?name=photo.jpg (body: one image)
+ * An admin adding a photo straight to an album, skipping /submit and review.
+ * The original is not kept; only the gallery sizes are stored.
+ */
+export async function addPhoto(request, env, slug) {
+  const exists = await env.DB.prepare("SELECT 1 FROM albums WHERE slug = ?").bind(slug).first();
+  if (!exists) throw new HttpError(404, "Album not found");
+
+  const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  if (!ALLOWED_TYPES.includes(type)) throw new HttpError(415, "Only JPEG, PNG and WebP photos can be added.");
+  const size = Number(request.headers.get("Content-Length"));
+  if (size > MAX_FILE_BYTES) throw new HttpError(413, "That photo is larger than 20 MB.");
+  const bytes = await request.arrayBuffer();
+  if (!bytes.byteLength) throw new HttpError(400, "The photo is empty.");
+  if (bytes.byteLength > MAX_FILE_BYTES) throw new HttpError(413, "That photo is larger than 20 MB.");
+
+  const name = clean(new URL(request.url).searchParams.get("name") || "photo", 200);
+  const file = `${slugify(name.replace(/\.[^.]*$/, ""), 40) || "photo"}-${randomToken().slice(0, 8)}`;
+  const { width, height } = await publishPhoto(env, bytes, slug, file);
+
+  const photo = await env.DB.prepare(
+    `INSERT INTO photos (album_slug, file, width, height, sort)
+     VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(sort), 0) + 1 FROM photos WHERE album_slug = ?1))
+     RETURNING id, file, width, height`
+  )
+    .bind(slug, file, width, height)
+    .first();
+  return json(photo);
 }
 
 /** PATCH /api/admin/photos/:id  { alt?, caption?, sort? } */
