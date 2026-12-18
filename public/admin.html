@@ -338,7 +338,7 @@
             el('div', {},
               el('h2', { textContent: a.title }),
               el('p', { className: 'muted small', style: 'margin:0', textContent:
-                `${a.date} · ${a.photos.length} photos · /gallery/${a.slug}/` + (a.published ? '' : ' · hidden') })));
+                `${a.date} · ${a.photos.length} photos · /gallery/${a.slug}/` + (a.pinned ? ' · pinned' : '') + (a.published ? '' : ' · hidden') })));
           const open = () => { openAlbum = a.slug; renderAlbums(); };
           row.addEventListener('click', open);
           row.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
@@ -353,6 +353,7 @@
         date: el('input', { type: 'date', value: a.date }),
         description: el('textarea', { rows: 3, value: a.description }),
         published: el('input', { type: 'checkbox', checked: !!a.published }),
+        pinned: el('input', { type: 'checkbox', checked: !!a.pinned }),
         slug: el('input', { value: a.slug, required: true, pattern: '[a-z0-9]+(-[a-z0-9]+)*' }),
       };
       const save = el('button', { type: 'submit', className: 'sm', textContent: 'Save details' });
@@ -362,7 +363,8 @@
           el('label', {}, 'Date', f.date),
           el('label', { className: 'full' }, 'Web address /gallery/…', f.slug),
           el('label', { className: 'full' }, 'Description ', el('span', { className: 'optional', textContent: 'Optional' }), f.description),
-          el('label', { className: 'checkbox-label full' }, f.published, 'Show this album on the website')),
+          el('label', { className: 'checkbox-label full' }, f.published, 'Show this album on the website'),
+          el('label', { className: 'checkbox-label full' }, f.pinned, 'Pin to the top of the gallery')),
         el('div', { className: 'actions' }, save));
       details.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -372,7 +374,7 @@
           if (renaming && !confirm(`Move this album to /gallery/${to}/? The old address will stop working.`)) return;
           save.disabled = true;
           await api('PATCH', `/albums/${a.slug}`, {
-            title: f.title.value, date: f.date.value, description: f.description.value, published: f.published.checked,
+            title: f.title.value, date: f.date.value, description: f.description.value, published: f.published.checked, pinned: f.pinned.checked,
           });
           if (renaming) {
             // Copy the files one photo per request, then switch the album over.

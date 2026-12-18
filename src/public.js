@@ -21,12 +21,12 @@ import {
   verifyTurnstile,
 } from "./lib.js";
 
-/** GET /api/gallery: every published album with its photos, newest first. */
+/** GET /api/gallery: every published album with its photos, pinned albums first, then newest first. */
 export async function gallery(env) {
   const [{ results: albums }, { results: photos }] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT slug, title, date, description, cover_photo_id FROM albums
-       WHERE published = 1 ORDER BY date DESC, slug`
+      `SELECT slug, title, date, description, pinned, cover_photo_id FROM albums
+       WHERE published = 1 ORDER BY pinned DESC, date DESC, slug`
     ),
     env.DB.prepare(
       `SELECT p.id, p.album_slug, p.file, p.width, p.height, p.alt, p.caption
@@ -46,6 +46,7 @@ export async function gallery(env) {
         title: a.title,
         date: a.date,
         description: a.description || undefined,
+        pinned: a.pinned ? true : undefined,
         cover: cover.file,
         photos: list.map(({ file, width, height, alt, caption }) => ({
           file,
