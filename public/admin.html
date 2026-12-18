@@ -304,15 +304,17 @@
 
       const title = el('input', { required: true, placeholder: 'e.g. Field Day 2027' });
       const date = el('input', { type: 'date', required: true, value: today() });
+      const slug = el('input', { placeholder: 'made from the title', pattern: '[a-z0-9]+(-[a-z0-9]+)*' });
       const create = el('form', { className: 'card' },
         el('h2', { textContent: 'New album' }),
         el('div', { className: 'new-album' }, el('label', {}, 'Title', title), el('label', {}, 'Date', date)),
+        el('label', { style: 'margin-top:0.75rem' }, 'Web address /gallery/… ', el('span', { className: 'optional', textContent: 'Optional' }), slug),
         el('div', { className: 'actions' }, el('button', { type: 'submit', className: 'sm', textContent: 'Create album' })));
       create.addEventListener('submit', async (e) => {
         e.preventDefault();
         try {
-          const { slug } = await api('POST', '/albums', { title: title.value, date: date.value });
-          openAlbum = slug;
+          const out = await api('POST', '/albums', { title: title.value, date: date.value, ...(slug.value.trim() ? { slug: slug.value.trim() } : {}) });
+          openAlbum = out.slug;
           await loadAlbums();
           flash('Album created. Use “Add photos” to upload pictures to it.');
         } catch (err) { flash(err.message); }
@@ -341,24 +343,45 @@
         date: el('input', { type: 'date', value: a.date }),
         description: el('textarea', { rows: 3, value: a.description }),
         published: el('input', { type: 'checkbox', checked: !!a.published }),
+        slug: el('input', { value: a.slug, required: true, pattern: '[a-z0-9]+(-[a-z0-9]+)*' }),
       };
       const save = el('button', { type: 'submit', className: 'sm', textContent: 'Save details' });
       const details = el('form', { className: 'card' },
         el('div', { className: 'editor-fields' },
           el('label', {}, 'Title', f.title),
           el('label', {}, 'Date', f.date),
+          el('label', { className: 'full' }, 'Web address /gallery/…', f.slug),
           el('label', { className: 'full' }, 'Description ', el('span', { className: 'optional', textContent: 'Optional' }), f.description),
           el('label', { className: 'checkbox-label full' }, f.published, 'Show this album on the website')),
         el('div', { className: 'actions' }, save));
       details.addEventListener('submit', async (e) => {
         e.preventDefault();
         try {
+          const to = f.slug.value.trim();
+          const renaming = to !== a.slug;
+          if (renaming && !confirm(`Move this album to /gallery/${to}/? The old address will stop working.`)) return;
+          save.disabled = true;
           await api('PATCH', `/albums/${a.slug}`, {
             title: f.title.value, date: f.date.value, description: f.description.value, published: f.published.checked,
           });
+          if (renaming) {
+            // Copy the files one photo per request, then switch the album over.
+            for (const [i, p] of a.photos.entries()) {
+              save.textContent = `Moving photo ${i + 1} of ${a.photos.length}…`;
+              await api('POST', `/albums/${a.slug}/rename/photos/${p.id}`, { to });
+            }
+            await api('POST', `/albums/${a.slug}/rename`, { to });
+            openAlbum = to;
+          }
           await loadAlbums();
-          flash('Album saved. Use “Publish changes” when you are done editing.');
-        } catch (err) { flash(err.message); }
+          // The old image files are gone, so rebuild the site right away.
+          if (renaming) await publish(true);
+          else flash('Album saved. Use “Publish changes” when you are done editing.');
+        } catch (err) {
+          flash(err.message);
+          save.disabled = false;
+          save.textContent = 'Save details';
+        }
       });
 
       const coverId = a.cover_photo_id ?? a.photos[0]?.id;

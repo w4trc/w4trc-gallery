@@ -1,7 +1,7 @@
 // Admin routes under /api/admin/. Every one needs the ADMIN_KEY bearer token
 // (checked in index.js before these run).
 
-import { deletePhotoFiles, previewResponse, publishPhoto } from "./images.js";
+import { copyPhotoFiles, deletePhotoFiles, previewResponse, publishPhoto } from "./images.js";
 import {
   ALLOWED_TYPES,
   HttpError,
@@ -175,6 +175,49 @@ export async function updateAlbum(request, env, slug) {
     .run();
   if (!meta.changes) throw new HttpError(404, "Album not found");
   return json({ ok: true });
+}
+
+// Renaming an album moves its files, because image addresses contain the
+// slug. The admin page copies the files one photo per request (copyForRename),
+// then finishRename switches the database over and deletes the old files.
+// Until then the site still uses the old slug, so nothing breaks halfway.
+
+/** Checks a new slug for :slug and returns it. */
+async function renameTarget(env, slug, body) {
+  const to = clean(body.to, 60);
+  if (!isSlug(to)) throw new HttpError(400, "The web address can only use lowercase letters, numbers and hyphens.");
+  if (to === slug) throw new HttpError(400, "That is already the album's web address.");
+  if (!(await env.DB.prepare("SELECT 1 FROM albums WHERE slug = ?").bind(slug).first()))
+    throw new HttpError(404, "Album not found");
+  if (await env.DB.prepare("SELECT 1 FROM albums WHERE slug = ?").bind(to).first())
+    throw new HttpError(409, `There is already an album at /gallery/${to}/.`);
+  return to;
+}
+
+/** POST /api/admin/albums/:slug/rename/photos/:id  { to } */
+export async function copyForRename(request, env, slug, id) {
+  const to = await renameTarget(env, slug, await readJson(request));
+  const photo = await env.DB.prepare("SELECT file FROM photos WHERE id = ? AND album_slug = ?").bind(id, slug).first();
+  if (!photo) throw new HttpError(404, "Photo not found");
+  await copyPhotoFiles(env, slug, to, photo.file);
+  return json({ ok: true });
+}
+
+/** POST /api/admin/albums/:slug/rename  { to }: call after every photo is copied */
+export async function finishRename(request, env, slug) {
+  const to = await renameTarget(env, slug, await readJson(request));
+  const { results } = await env.DB.prepare("SELECT file FROM photos WHERE album_slug = ?").bind(slug).all();
+  // One transaction; the new album row has to exist before photos point at it.
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO albums (slug, title, date, description, cover_photo_id, published, created_at)
+       SELECT ?, title, date, description, cover_photo_id, published, created_at FROM albums WHERE slug = ?`
+    ).bind(to, slug),
+    env.DB.prepare("UPDATE photos SET album_slug = ? WHERE album_slug = ?").bind(to, slug),
+    env.DB.prepare("DELETE FROM albums WHERE slug = ?").bind(slug),
+  ]);
+  await deletePhotoFiles(env, slug, results.map((r) => r.file));
+  return json({ slug: to });
 }
 
 /** DELETE /api/admin/albums/:slug: deletes the album and all its photos */
