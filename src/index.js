@@ -33,6 +33,7 @@ const routes = [
   ["POST", "/api/admin/albums", (req, env) => admin.createAlbum(req, env), true],
   ["PATCH", `/api/admin/albums/${SLUG}`, (req, env, ctx, slug) => admin.updateAlbum(req, env, slug), true],
   ["DELETE", `/api/admin/albums/${SLUG}`, (req, env, ctx, slug) => admin.deleteAlbum(env, slug), true],
+  ["POST", `/api/admin/albums/${SLUG}/photos`, (req, env, ctx, slug) => admin.addPhoto(req, env, slug), true],
   ["PATCH", `/api/admin/photos/${ID}`, (req, env, ctx, id) => admin.updatePhoto(req, env, +id), true],
   ["DELETE", `/api/admin/photos/${ID}`, (req, env, ctx, id) => admin.deletePhoto(env, +id), true],
   ["POST", "/api/admin/rebuild", (req, env) => admin.rebuildSite(env), true],

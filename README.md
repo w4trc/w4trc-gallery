@@ -12,6 +12,7 @@ The backend for the club photo gallery at [w4trc.org/gallery](https://w4trc.org/
 
 1. Someone sends photos at `/submit`. The originals go to the private R2 bucket `w4trc-photo-inbox`, and Discord gets a notice.
 2. An officer opens `/admin`, ticks the photos to keep, picks or creates an album, and clicks **Add**. Each photo is resized into the public `w4trc-photos` bucket (served at `photos.w4trc.org`) and recorded in D1.
+   Officers can also skip the form: open an album on the **Albums** tab and click **Add photos** to upload straight into it. Only the gallery sizes are kept, not the original.
 3. The admin page then calls `DEPLOY_HOOK_URL` to rebuild w4trc.org, which fetches `/api/gallery`. Without the hook, changes appear at the next daily rebuild. Edits to captions or albums go live the same way: click **Publish changes**.
 
 ## Storage

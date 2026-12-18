@@ -314,7 +314,7 @@
           const { slug } = await api('POST', '/albums', { title: title.value, date: date.value });
           openAlbum = slug;
           await loadAlbums();
-          flash('Album created. Add photos by sending them through /submit and approving them here.');
+          flash('Album created. Use “Add photos” to upload pictures to it.');
         } catch (err) { flash(err.message); }
       });
 
@@ -404,6 +404,37 @@
               }, 'danger sm'))));
       });
 
+      // Admin upload: each photo goes straight into this album, one request per photo.
+      const picker = el('input', { type: 'file', multiple: true, accept: 'image/jpeg,image/png,image/webp', hidden: true });
+      const addBtn = el('button', { type: 'button', className: 'sm', textContent: 'Add photos', onclick: () => picker.click() });
+      const addStatus = el('span', { className: 'muted small' });
+      picker.addEventListener('change', async () => {
+        const files = [...picker.files];
+        picker.value = '';
+        if (!files.length) return;
+        addBtn.disabled = true;
+        const failed = [];
+        for (const [i, file] of files.entries()) {
+          addStatus.textContent = `Adding photo ${i + 1} of ${files.length}…`;
+          try {
+            const res = await fetch(`/api/admin/albums/${a.slug}/photos?name=${encodeURIComponent(file.name)}`, {
+              method: 'POST',
+              headers: { ...auth(), 'Content-Type': file.type || 'application/octet-stream' },
+              body: file,
+            });
+            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'HTTP ' + res.status);
+          } catch (err) {
+            failed.push(`${file.name}: ${err.message}`);
+          }
+        }
+        addStatus.textContent = '';
+        addBtn.disabled = false;
+        await loadAlbums();
+        const added = files.length - failed.length;
+        if (added) await publish(true);
+        if (failed.length) flash(`Added ${added} of ${files.length}. Failed: ${failed.join('; ')}`);
+      });
+
       const back = el('button', { type: 'button', className: 'ghost sm', textContent: '← All albums', onclick: () => { openAlbum = null; renderAlbums(); } });
       const delAlbum = el('button', { type: 'button', className: 'danger sm', textContent: 'Delete album', onclick: async () => {
         if (!confirm(`Delete “${a.title}” and all ${a.photos.length} of its photos? This can't be undone.`)) return;
@@ -415,10 +446,12 @@
         el('div', { className: 'actions', style: 'margin:0 0 1rem' }, back, el('span', { style: 'flex:1' }),
           el('a', { href: `https://w4trc.org/gallery/${a.slug}/`, target: '_blank', className: 'small', textContent: 'View on site ↗' })),
         details,
-        el('h3', { textContent: `Photos (${a.photos.length})` }),
+        el('div', { className: 'actions', style: 'align-items:center' },
+          el('h3', { textContent: `Photos (${a.photos.length})`, style: 'margin:0' }),
+          el('span', { style: 'flex:1' }), addStatus, addBtn, picker),
         a.photos.length
           ? el('div', { className: 'grid photo-grid' }, photos)
-          : el('p', { className: 'muted', textContent: 'No photos yet. Send some through /submit and approve them on the Review tab.' }),
+          : el('p', { className: 'muted', textContent: 'No photos yet. Click “Add photos”, or approve photos sent through /submit on the Review tab.' }),
         el('div', { className: 'actions', style: 'margin-top:2rem' }, delAlbum));
     }
 
