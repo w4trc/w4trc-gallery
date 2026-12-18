@@ -128,7 +128,11 @@ export async function deleteSubmission(env, id) {
 export async function listAlbums(env) {
   const [{ results: albums }, { results: photos }] = await env.DB.batch([
     env.DB.prepare("SELECT * FROM albums ORDER BY date DESC, slug"),
-    env.DB.prepare("SELECT id, album_slug, file, width, height, alt, caption, sort FROM photos ORDER BY sort, id"),
+    // original_name is the submitted file's name, for photos approved from /submit.
+    env.DB.prepare(
+      `SELECT p.id, p.album_slug, p.file, p.width, p.height, p.alt, p.caption, p.sort, u.original_name
+       FROM photos p LEFT JOIN uploads u ON u.id = p.upload_id ORDER BY p.sort, p.id`
+    ),
   ]);
   const byAlbum = Map.groupBy(photos, (p) => p.album_slug);
   return json({ photosUrl: env.PHOTOS_URL, albums: albums.map((a) => ({ ...a, photos: byAlbum.get(a.slug) ?? [] })) });

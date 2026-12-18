@@ -44,6 +44,7 @@
     .photo-edit { background: var(--surface); border-radius: 8px; overflow: hidden; }
     .photo-edit img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
     .photo-edit .fields { padding: 0.5rem; }
+    .photo-edit .filename { font-size: 0.75rem; color: var(--muted); margin: 0 0 0.4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .photo-edit input { font-size: 0.8rem; padding: 0.35rem 0.5rem; margin-top: 0.2rem; }
     .photo-edit label { font-size: 0.75rem; margin-bottom: 0.4rem; color: var(--muted); }
     .photo-edit .row { display: flex; gap: 0.35rem; flex-wrap: wrap; }
@@ -386,6 +387,8 @@
 
       const coverId = a.cover_photo_id ?? a.photos[0]?.id;
       const photos = a.photos.map((p, i) => {
+        // The submitted file's name if known, otherwise the gallery's stored name.
+        const name = p.original_name || `${p.file}.webp`;
         const alt = el('input', { value: p.alt, placeholder: 'Describe the photo' });
         const caption = el('input', { value: p.caption, placeholder: 'Shown under the photo' });
         const saveField = (name, input) => input.addEventListener('change', async () => {
@@ -411,6 +414,7 @@
           el('a', { href: `${photosUrl}/albums/${a.slug}/d/${p.file}.webp`, target: '_blank' },
             el('img', { src: thumbUrl(a.slug, p.file), alt: p.alt, loading: 'lazy' })),
           el('div', { className: 'fields' },
+            el('p', { className: 'filename', title: name, textContent: name }),
             el('label', {}, 'Alt text', alt),
             el('label', {}, 'Caption', caption),
             el('div', { className: 'row' },
