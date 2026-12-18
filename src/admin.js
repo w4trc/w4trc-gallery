@@ -128,9 +128,10 @@ export async function deleteSubmission(env, id) {
 export async function listAlbums(env) {
   const [{ results: albums }, { results: photos }] = await env.DB.batch([
     env.DB.prepare("SELECT * FROM albums ORDER BY date DESC, slug"),
-    // original_name is the submitted file's name, for photos approved from /submit.
+    // original_name: the name the file had when it was added or submitted, if known.
     env.DB.prepare(
-      `SELECT p.id, p.album_slug, p.file, p.width, p.height, p.alt, p.caption, p.sort, u.original_name
+      `SELECT p.id, p.album_slug, p.file, p.width, p.height, p.alt, p.caption, p.sort,
+              COALESCE(NULLIF(p.original_name, ''), u.original_name) AS original_name
        FROM photos p LEFT JOIN uploads u ON u.id = p.upload_id ORDER BY p.sort, p.id`
     ),
   ]);
@@ -257,11 +258,11 @@ export async function addPhoto(request, env, slug) {
   const { width, height } = await publishPhoto(env, bytes, slug, file);
 
   const photo = await env.DB.prepare(
-    `INSERT INTO photos (album_slug, file, width, height, sort)
-     VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(sort), 0) + 1 FROM photos WHERE album_slug = ?1))
+    `INSERT INTO photos (album_slug, file, width, height, sort, original_name)
+     VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(sort), 0) + 1 FROM photos WHERE album_slug = ?1), ?5)
      RETURNING id, file, width, height`
   )
-    .bind(slug, file, width, height)
+    .bind(slug, file, width, height, name)
     .first();
   return json(photo);
 }
