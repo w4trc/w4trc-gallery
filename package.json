@@ -5,11 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "test": "node --test",
     "deploy": "wrangler deploy",
     "db:migrate": "wrangler d1 migrations apply w4trc-gallery --remote",
     "db:migrate:local": "wrangler d1 migrations apply w4trc-gallery --local"
   },
   "devDependencies": {
     "wrangler": "^4.90.1"
+  },
+  "dependencies": {
+    "jose": "^6.3.1"
   }
 }

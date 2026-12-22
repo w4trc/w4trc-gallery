@@ -4,7 +4,8 @@
 //   /admin                  admin page (public/admin.html)
 //   /api/gallery            published albums, read by w4trc.org at build time
 //   /api/submissions/...    the upload form's API (see public.js)
-//   /api/admin/...          admin API (see admin.js), needs ADMIN_KEY
+//   /admin/api/...          admin API (see admin.js), needs the club Google login.
+//                           Under /admin so one Cloudflare Access path covers both.
 //
 // Anything else is an old gallery.w4trc.org (Hugo) address and redirects to
 // the matching page on w4trc.org.
@@ -24,28 +25,28 @@ const routes = [
   ["PUT", `/api/submissions/${ID}/files`, (req, env, ctx, id) => pub.uploadFile(req, env, +id)],
   ["POST", `/api/submissions/${ID}/complete`, (req, env, ctx, id) => pub.completeSubmission(req, env, ctx, +id)],
 
-  ["GET", "/api/admin/submissions", (req, env) => admin.listSubmissions(req, env), true],
-  ["DELETE", `/api/admin/submissions/${ID}`, (req, env, ctx, id) => admin.deleteSubmission(env, +id), true],
-  ["GET", `/api/admin/uploads/${ID}/preview`, (req, env, ctx, id) => admin.previewUpload(env, +id), true],
-  ["POST", `/api/admin/uploads/${ID}/approve`, (req, env, ctx, id) => admin.approveUpload(req, env, +id), true],
-  ["PATCH", `/api/admin/uploads/${ID}`, (req, env, ctx, id) => admin.updateUpload(req, env, +id), true],
-  ["GET", "/api/admin/albums", (req, env) => admin.listAlbums(env), true],
-  ["POST", "/api/admin/albums", (req, env) => admin.createAlbum(req, env), true],
-  ["PATCH", `/api/admin/albums/${SLUG}`, (req, env, ctx, slug) => admin.updateAlbum(req, env, slug), true],
-  ["POST", `/api/admin/albums/${SLUG}/rename`, (req, env, ctx, slug) => admin.finishRename(req, env, slug), true],
-  ["POST", `/api/admin/albums/${SLUG}/rename/photos/${ID}`, (req, env, ctx, slug, id) => admin.copyForRename(req, env, slug, +id), true],
-  ["DELETE", `/api/admin/albums/${SLUG}`, (req, env, ctx, slug) => admin.deleteAlbum(env, slug), true],
-  ["POST", `/api/admin/albums/${SLUG}/photos`, (req, env, ctx, slug) => admin.addPhoto(req, env, slug), true],
-  ["PATCH", `/api/admin/photos/${ID}`, (req, env, ctx, id) => admin.updatePhoto(req, env, +id), true],
-  ["DELETE", `/api/admin/photos/${ID}`, (req, env, ctx, id) => admin.deletePhoto(env, +id), true],
-  ["POST", "/api/admin/rebuild", (req, env) => admin.rebuildSite(env), true],
+  ["GET", "/admin/api/submissions", (req, env) => admin.listSubmissions(req, env), true],
+  ["DELETE", `/admin/api/submissions/${ID}`, (req, env, ctx, id) => admin.deleteSubmission(env, +id), true],
+  ["GET", `/admin/api/uploads/${ID}/preview`, (req, env, ctx, id) => admin.previewUpload(env, +id), true],
+  ["POST", `/admin/api/uploads/${ID}/approve`, (req, env, ctx, id) => admin.approveUpload(req, env, +id), true],
+  ["PATCH", `/admin/api/uploads/${ID}`, (req, env, ctx, id) => admin.updateUpload(req, env, +id), true],
+  ["GET", "/admin/api/albums", (req, env) => admin.listAlbums(env), true],
+  ["POST", "/admin/api/albums", (req, env) => admin.createAlbum(req, env), true],
+  ["PATCH", `/admin/api/albums/${SLUG}`, (req, env, ctx, slug) => admin.updateAlbum(req, env, slug), true],
+  ["POST", `/admin/api/albums/${SLUG}/rename`, (req, env, ctx, slug) => admin.finishRename(req, env, slug), true],
+  ["POST", `/admin/api/albums/${SLUG}/rename/photos/${ID}`, (req, env, ctx, slug, id) => admin.copyForRename(req, env, slug, +id), true],
+  ["DELETE", `/admin/api/albums/${SLUG}`, (req, env, ctx, slug) => admin.deleteAlbum(env, slug), true],
+  ["POST", `/admin/api/albums/${SLUG}/photos`, (req, env, ctx, slug) => admin.addPhoto(req, env, slug), true],
+  ["PATCH", `/admin/api/photos/${ID}`, (req, env, ctx, id) => admin.updatePhoto(req, env, +id), true],
+  ["DELETE", `/admin/api/photos/${ID}`, (req, env, ctx, id) => admin.deletePhoto(env, +id), true],
+  ["POST", "/admin/api/rebuild", (req, env) => admin.rebuildSite(env), true],
 ].map(([method, pattern, handler, isAdmin]) => [method, new RegExp(`^${pattern}$`), handler, isAdmin]);
 
 async function route(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
 
-  if (path.startsWith("/api/")) {
+  if (path.startsWith("/api/") || path.startsWith("/admin/api/")) {
     let pathMatched = false;
     for (const [method, re, handler, isAdmin] of routes) {
       const m = path.match(re);

@@ -1,4 +1,4 @@
-// Admin routes under /api/admin/. Every one needs the ADMIN_KEY bearer token
+// Admin routes under /admin/api/. Every one needs the club Google login
 // (checked in index.js before these run).
 
 import { copyPhotoFiles, deletePhotoFiles, previewResponse, publishPhoto } from "./images.js";
@@ -17,7 +17,7 @@ import {
 
 // ---- Submissions ----------------------------------------------------------
 
-/** GET /api/admin/submissions[?all=1]: pending (or all) submissions with their uploads */
+/** GET /admin/api/submissions[?all=1]: pending (or all) submissions with their uploads */
 export async function listSubmissions(request, env) {
   const all = new URL(request.url).searchParams.get("all") === "1";
   const { results: subs } = await env.DB.prepare(
@@ -50,7 +50,7 @@ async function readOriginal(env, upload) {
   return obj.arrayBuffer();
 }
 
-/** GET /api/admin/uploads/:id/preview */
+/** GET /admin/api/uploads/:id/preview */
 export async function previewUpload(env, id) {
   return previewResponse(env, await readOriginal(env, await getUpload(env, id)));
 }
@@ -68,7 +68,7 @@ async function settleSubmission(env, submissionId) {
 }
 
 /**
- * POST /api/admin/uploads/:id/approve  { album }
+ * POST /admin/api/uploads/:id/approve  { album }
  * Makes the gallery sizes, adds the photo to the album, and marks the upload
  * approved. The admin page calls this once per photo.
  */
@@ -95,7 +95,7 @@ export async function approveUpload(request, env, id) {
   return json(photo);
 }
 
-/** PATCH /api/admin/uploads/:id  { status: "rejected" | "pending" } */
+/** PATCH /admin/api/uploads/:id  { status: "rejected" | "pending" } */
 export async function updateUpload(request, env, id) {
   const { status } = await readJson(request);
   if (!["rejected", "pending"].includes(status)) throw new HttpError(400, "Invalid status");
@@ -110,7 +110,7 @@ export async function updateUpload(request, env, id) {
   return json({ ok: true });
 }
 
-/** DELETE /api/admin/submissions/:id: removes the originals. Approved photos stay in their albums. */
+/** DELETE /admin/api/submissions/:id: removes the originals. Approved photos stay in their albums. */
 export async function deleteSubmission(env, id) {
   const { results } = await env.DB.prepare("SELECT inbox_key FROM uploads WHERE submission_id = ?").bind(id).all();
   if (results.length) await env.INBOX.delete(results.map((r) => r.inbox_key));
@@ -124,7 +124,7 @@ export async function deleteSubmission(env, id) {
 
 // ---- Albums and photos ----------------------------------------------------
 
-/** GET /api/admin/albums: every album, published or not, with its photos */
+/** GET /admin/api/albums: every album, published or not, with its photos */
 export async function listAlbums(env) {
   const [{ results: albums }, { results: photos }] = await env.DB.batch([
     env.DB.prepare("SELECT * FROM albums ORDER BY pinned DESC, date DESC, slug"),
@@ -156,7 +156,7 @@ function albumFields(body, { partial }) {
   return out;
 }
 
-/** POST /api/admin/albums  { title, date, description?, slug? } */
+/** POST /admin/api/albums  { title, date, description?, slug? } */
 export async function createAlbum(request, env) {
   const body = await readJson(request);
   const fields = albumFields(body, { partial: false });
@@ -171,7 +171,7 @@ export async function createAlbum(request, env) {
   return json({ slug });
 }
 
-/** PATCH /api/admin/albums/:slug  { title?, date?, description?, published?, pinned?, cover_photo_id? } */
+/** PATCH /admin/api/albums/:slug  { title?, date?, description?, published?, pinned?, cover_photo_id? } */
 export async function updateAlbum(request, env, slug) {
   const fields = albumFields(await readJson(request), { partial: true });
   const cols = Object.keys(fields);
@@ -200,7 +200,7 @@ async function renameTarget(env, slug, body) {
   return to;
 }
 
-/** POST /api/admin/albums/:slug/rename/photos/:id  { to } */
+/** POST /admin/api/albums/:slug/rename/photos/:id  { to } */
 export async function copyForRename(request, env, slug, id) {
   const to = await renameTarget(env, slug, await readJson(request));
   const photo = await env.DB.prepare("SELECT file FROM photos WHERE id = ? AND album_slug = ?").bind(id, slug).first();
@@ -209,7 +209,7 @@ export async function copyForRename(request, env, slug, id) {
   return json({ ok: true });
 }
 
-/** POST /api/admin/albums/:slug/rename  { to }: call after every photo is copied */
+/** POST /admin/api/albums/:slug/rename  { to }: call after every photo is copied */
 export async function finishRename(request, env, slug) {
   const to = await renameTarget(env, slug, await readJson(request));
   const { results } = await env.DB.prepare("SELECT file FROM photos WHERE album_slug = ?").bind(slug).all();
@@ -226,7 +226,7 @@ export async function finishRename(request, env, slug) {
   return json({ slug: to });
 }
 
-/** DELETE /api/admin/albums/:slug: deletes the album and all its photos */
+/** DELETE /admin/api/albums/:slug: deletes the album and all its photos */
 export async function deleteAlbum(env, slug) {
   const { results } = await env.DB.prepare("SELECT file FROM photos WHERE album_slug = ?").bind(slug).all();
   await deletePhotoFiles(env, slug, results.map((r) => r.file));
@@ -238,7 +238,7 @@ export async function deleteAlbum(env, slug) {
 }
 
 /**
- * POST /api/admin/albums/:slug/photos?name=photo.jpg (body: one image)
+ * POST /admin/api/albums/:slug/photos?name=photo.jpg (body: one image)
  * An admin adding a photo straight to an album, skipping /submit and review.
  * The original is not kept; only the gallery sizes are stored.
  */
@@ -268,7 +268,7 @@ export async function addPhoto(request, env, slug) {
   return json(photo);
 }
 
-/** PATCH /api/admin/photos/:id  { alt?, caption?, sort? } */
+/** PATCH /admin/api/photos/:id  { alt?, caption?, sort? } */
 export async function updatePhoto(request, env, id) {
   const body = await readJson(request);
   const fields = {};
@@ -284,7 +284,7 @@ export async function updatePhoto(request, env, id) {
   return json({ ok: true });
 }
 
-/** DELETE /api/admin/photos/:id */
+/** DELETE /admin/api/photos/:id */
 export async function deletePhoto(env, id) {
   const photo = await env.DB.prepare("SELECT album_slug, file FROM photos WHERE id = ?").bind(id).first();
   if (!photo) throw new HttpError(404, "Photo not found");
@@ -296,7 +296,7 @@ export async function deletePhoto(env, id) {
   return json({ ok: true });
 }
 
-/** POST /api/admin/rebuild: asks w4trc.org to rebuild so changes go live */
+/** POST /admin/api/rebuild: asks w4trc.org to rebuild so changes go live */
 export async function rebuildSite(env) {
   if (!env.DEPLOY_HOOK_URL)
     return json({ ok: false, message: "No rebuild hook is set up, so changes appear with the next daily rebuild." });
