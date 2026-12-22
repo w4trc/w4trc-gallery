@@ -34,13 +34,17 @@
   "images": { "binding": "IMAGES" },
 
   "vars": {
+    // Cloudflare Access (club Google login) for /admin. ACCESS_AUD is the
+    // Application Audience (AUD) tag of the officers application in Zero Trust.
+    // While either is empty, the admin page can't load or change anything.
+    "ACCESS_TEAM_DOMAIN": "w4trc.cloudflareaccess.com",
+    "ACCESS_AUD": "b428c0fad9a60202cb9e048bf2de41c4b834f74237e3f16c603f5dbdc5cf28df",
     "SITE_URL": "https://w4trc.org",
     "PHOTOS_URL": "https://photos.w4trc.org",
     // Public key of the Turnstile widget for this Worker's hostname
     "TURNSTILE_SITE_KEY": "0x4AAAAAAGS2u_gm3FL8kpJJ"
   }
   // Secrets (wrangler secret put <NAME>):
-  //   ADMIN_KEY             admin page password
   //   TURNSTILE_SECRET_KEY  Turnstile secret for the submit form
   //   DISCORD_WEBHOOK_URL   optional: notify officers of new submissions
   //   DEPLOY_HOOK_URL       optional: URL that starts a w4trc.org rebuild

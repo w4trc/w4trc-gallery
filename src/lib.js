@@ -1,5 +1,7 @@
 // Small helpers shared by the public and admin routes.
 
+import { accessEmail, isSameOrigin } from "./access.js";
+
 export const MAX_FILES = 50;
 // The Images binding reads at most 20 MB per image.
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -56,12 +58,11 @@ export async function safeEqual(a, b) {
   return crypto.subtle.timingSafeEqual(ha, hb);
 }
 
-/** Admin requests need `Authorization: Bearer <ADMIN_KEY>`. */
+/** Admin requests need the club Google login, and changes have to come from our own page. */
 export async function requireAdmin(request, env) {
-  if (!env.ADMIN_KEY) throw new HttpError(503, "Admin access is not configured (ADMIN_KEY secret missing).");
-  const header = request.headers.get("Authorization") || "";
-  const given = header.startsWith("Bearer ") ? header.slice(7) : "";
-  if (!(await safeEqual(given, env.ADMIN_KEY))) throw new HttpError(401, "Unauthorized");
+  if (!(await accessEmail(request, env)))
+    throw new HttpError(403, "This page needs a W4TRC Google login that has access.");
+  if (!["GET", "HEAD"].includes(request.method) && !isSameOrigin(request)) throw new HttpError(403, "Bad origin");
 }
 
 export async function verifyTurnstile(token, request, env) {

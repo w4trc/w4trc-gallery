@@ -15,6 +15,10 @@ The backend for the club photo gallery at [w4trc.org/gallery](https://w4trc.org/
    Officers can also skip the form: open an album on the **Albums** tab and click **Add photos** to upload straight into it. Only the gallery sizes are kept, not the original.
 3. The admin page then calls `DEPLOY_HOOK_URL` to rebuild w4trc.org, which fetches `/api/gallery`. Without the hook, changes appear at the next daily rebuild. Edits to captions or albums go live the same way: click **Publish changes**.
 
+## Signing in to /admin
+
+Officers use their club Google login, through Cloudflare Access. The Access application must cover the path `admin` on `gallery.w4trc.org`; its policy decides who gets in. The admin API is under `/admin/api/` so the same path covers it, and the Worker also checks the signed Access token against `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in `wrangler.jsonc`.
+
 ## Storage
 
 | What | Where |
@@ -31,7 +35,6 @@ npx wrangler d1 create w4trc-gallery          # put the id in wrangler.jsonc
 npx wrangler r2 bucket create w4trc-photo-inbox
 npm run db:migrate
 npx wrangler d1 execute w4trc-gallery --remote --file=seed/migrated-albums.sql   # albums from the old Hugo site
-npx wrangler secret put ADMIN_KEY             # admin page password
 npx wrangler secret put TURNSTILE_SECRET_KEY
 npx wrangler secret put DISCORD_WEBHOOK_URL   # optional
 npx wrangler secret put DEPLOY_HOOK_URL       # optional, rebuilds w4trc.org
@@ -53,8 +56,10 @@ Create `.dev.vars` (not committed) with Cloudflare's Turnstile test keys, which 
 ```
 TURNSTILE_SITE_KEY=1x00000000000000000000AA
 TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
-ADMIN_KEY=local-test-admin
+DEV_ADMIN_EMAIL=you@example.com
 ```
+
+`DEV_ADMIN_EMAIL` opens `/admin` without a login, on localhost only. Run the tests with `npm test`.
 
 To build w4trc.org against the local Worker: `GALLERY_API=http://localhost:8787 npm run build`.
 
