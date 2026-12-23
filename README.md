@@ -43,6 +43,10 @@ npm run deploy
 
 Set `TURNSTILE_SITE_KEY` in `wrangler.jsonc` from a Turnstile widget for the Worker's hostname, then add `gallery.w4trc.org` as the Worker's custom domain.
 
+## Deploying changes
+
+Merging to `main` does **not** deploy this Worker. After merging, pull `main` and run `npm run deploy`, with Wrangler signed in to the club's Cloudflare account. If there are new migrations, run `npm run db:migrate` first.
+
 ## Local development
 
 ```bash
