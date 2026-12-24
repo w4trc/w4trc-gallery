@@ -13,6 +13,7 @@
 import * as admin from "./admin.js";
 import { HttpError, json, requireAdmin } from "./lib.js";
 import * as pub from "./public.js";
+import { dailyCleanup } from "./cleanup.js";
 
 const ID = "(\\d+)";
 const SLUG = "([a-z0-9-]+)";
@@ -37,6 +38,7 @@ const routes = [
   ["POST", `/admin/api/albums/${SLUG}/rename/photos/${ID}`, (req, env, ctx, slug, id) => admin.copyForRename(req, env, slug, +id), true],
   ["DELETE", `/admin/api/albums/${SLUG}`, (req, env, ctx, slug) => admin.deleteAlbum(env, slug), true],
   ["POST", `/admin/api/albums/${SLUG}/photos`, (req, env, ctx, slug) => admin.addPhoto(req, env, slug), true],
+  ["PUT", `/admin/api/albums/${SLUG}/order`, (req, env, ctx, slug) => admin.orderPhotos(req, env, slug), true],
   ["PATCH", `/admin/api/photos/${ID}`, (req, env, ctx, id) => admin.updatePhoto(req, env, +id), true],
   ["DELETE", `/admin/api/photos/${ID}`, (req, env, ctx, id) => admin.deletePhoto(env, +id), true],
   ["POST", "/admin/api/rebuild", (req, env) => admin.rebuildSite(env), true],
@@ -59,15 +61,16 @@ async function route(request, env, ctx) {
     throw new HttpError(pathMatched ? 405 : 404, pathMatched ? "Method not allowed" : "Not found");
   }
 
-  // Old Hugo gallery addresses.
+  // Old Hugo gallery addresses. Not permanent (301), because browsers remember
+  // those even after a hidden album is shown again.
   if (path === "/upload") return Response.redirect(new URL("/submit", url), 301);
   const gallery = `${env.SITE_URL}/gallery/`;
   const segment = path.split("/")[1];
   if (segment && /^[a-z0-9-]+$/.test(segment)) {
     const album = await env.DB.prepare("SELECT slug FROM albums WHERE slug = ? AND published = 1").bind(segment).first();
-    if (album) return Response.redirect(`${gallery}${album.slug}/`, 301);
+    if (album) return Response.redirect(`${gallery}${album.slug}/`, 302);
   }
-  return Response.redirect(gallery, 301);
+  return Response.redirect(gallery, 302);
 }
 
 export default {
@@ -79,5 +82,9 @@ export default {
       console.error(err);
       return json({ error: "Something went wrong. Please try again." }, 500);
     }
+  },
+
+  async scheduled(event, env) {
+    await dailyCleanup(env);
   },
 };

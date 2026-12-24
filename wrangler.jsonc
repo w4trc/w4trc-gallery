@@ -17,6 +17,9 @@
   // file there go to the Worker.
   "assets": { "directory": "./public", "html_handling": "drop-trailing-slash" },
 
+  // Daily: deletes old submissions and repeats failed Discord notices (src/cleanup.js)
+  "triggers": { "crons": ["17 8 * * *"] },
+
   "d1_databases": [
     {
       "binding": "DB",
@@ -41,6 +44,7 @@
     "ACCESS_AUD": "b428c0fad9a60202cb9e048bf2de41c4b834f74237e3f16c603f5dbdc5cf28df",
     "SITE_URL": "https://w4trc.org",
     "PHOTOS_URL": "https://photos.w4trc.org",
+    "GALLERY_URL": "https://gallery.w4trc.org",
     // Public key of the Turnstile widget for this Worker's hostname
     "TURNSTILE_SITE_KEY": "0x4AAAAAAGS2u_gm3FL8kpJJ"
   }
@@ -48,4 +52,6 @@
   //   TURNSTILE_SECRET_KEY  Turnstile secret for the submit form
   //   DISCORD_WEBHOOK_URL   optional: notify officers of new submissions
   //   DEPLOY_HOOK_URL       optional: URL that starts a w4trc.org rebuild
+  //   CACHE_PURGE_TOKEN     optional: API token with Cache Purge on the w4trc.org zone,
+  //   CACHE_ZONE_ID         and that zone's id: removes deleted photos from the cache at once
 }
