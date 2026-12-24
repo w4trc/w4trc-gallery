@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "test": "node --test",
+    "test": "node --test \"test/*.test.js\"",
     "deploy": "wrangler deploy",
     "db:migrate": "wrangler d1 migrations apply w4trc-gallery --remote",
     "db:migrate:local": "wrangler d1 migrations apply w4trc-gallery --local"

@@ -5,9 +5,6 @@ import { accessEmail, isSameOrigin } from "./access.js";
 export const MAX_FILES = 50;
 // The Images binding reads at most 20 MB per image.
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
-// JPEG, PNG and WebP only. iPhones convert HEIC to JPEG when the form's
-// `accept` lists these types.
-export const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 // An upload session must finish within this long of being started.
 export const UPLOAD_WINDOW_MINUTES = 120;
 
@@ -22,16 +19,41 @@ export const json = (body, status = 200, headers = {}) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } });
 
 export async function readJson(request) {
-  try {
-    return await request.json();
-  } catch {
-    throw new HttpError(400, "Invalid JSON");
-  }
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "Invalid JSON");
+  return body;
 }
 
 export const clean = (v, max) => String(v ?? "").trim().slice(0, max);
 
-export const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+/** A real calendar date as YYYY-MM-DD, so not 2026-13-45 or 2026-02-30. */
+export function isDate(s) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
+}
+
+/** The photo type its first bytes say it is, or null. Browsers go by the file name, which can be wrong. */
+export function imageType(buffer) {
+  const b = new Uint8Array(buffer, 0, Math.min(12, buffer.byteLength));
+  const text = (from, to) => String.fromCharCode(...b.slice(from, to));
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b[0] === 0x89 && text(1, 4) === "PNG") return "image/png";
+  if (text(0, 4) === "RIFF" && text(8, 12) === "WEBP") return "image/webp";
+  return null;
+}
+
+/** Reads an uploaded photo from a request body and checks its size and type. */
+export async function readPhoto(request) {
+  if (Number(request.headers.get("Content-Length")) > MAX_FILE_BYTES)
+    throw new HttpError(413, "That photo is larger than 20 MB.");
+  const bytes = await request.arrayBuffer();
+  if (!bytes.byteLength) throw new HttpError(400, "The photo is empty.");
+  if (bytes.byteLength > MAX_FILE_BYTES) throw new HttpError(413, "That photo is larger than 20 MB.");
+  const type = imageType(bytes);
+  if (!type) throw new HttpError(415, "This file isn't a JPEG, PNG or WebP photo.");
+  return { bytes, type };
+}
 
 /** "Field Day 2026!" -> "field-day-2026" */
 export const slugify = (s, max = 60) =>
