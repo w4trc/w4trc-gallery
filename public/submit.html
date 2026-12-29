@@ -29,7 +29,7 @@
   </style>
 </head>
 <body>
-  <div class="container">
+  <main class="container">
     <h1>Share Your Photos</h1>
 
     <div class="notice">
@@ -39,7 +39,7 @@
     </div>
 
     <form id="photo-form" novalidate>
-      <h3>About You</h3>
+      <h2 class="section">About You</h2>
 
       <label>
         Name
@@ -57,7 +57,7 @@
       </label>
       <p class="hint">Only used if we have a question about your photos. It isn't published.</p>
 
-      <h3>The Photos</h3>
+      <h2 class="section">The Photos</h2>
 
       <label>
         Which event are they from?
@@ -87,143 +87,28 @@
       </label>
 
       <div id="turnstile"></div>
+      <p class="notice" id="turnstile-blocked" role="alert" hidden>
+        The bot check couldn't load. An ad blocker or your network may be blocking it. Allow
+        <b>challenges.cloudflare.com</b> and reload this page, or <a href="https://w4trc.org/contact/">contact the club</a>
+        to send your photos another way.
+      </p>
 
       <button type="submit" id="submit-btn">Upload Photos</button>
+      <button type="button" class="ghost" id="start-over" hidden>Start over</button>
       <div class="error-msg" id="error" role="alert"></div>
       <div class="status" id="status" hidden>
-        <progress id="progress" value="0" max="1"></progress>
+        <progress id="progress" value="0" max="1" aria-label="Upload progress"></progress>
         <p id="status-text" aria-live="polite"></p>
       </div>
     </form>
 
     <div class="done" id="done" hidden>
-      <h2>Thank you!</h2>
+      <h2 id="done-title" tabindex="-1">Thank you!</h2>
       <p id="done-text"></p>
       <p><a href="/submit">Send more photos</a> · <a href="https://w4trc.org/gallery/">Visit the gallery</a></p>
     </div>
-  </div>
+  </main>
 
-  <script>
-    const $ = (id) => document.getElementById(id);
-    const form = $('photo-form');
-    let config = { maxFiles: 50, maxFileBytes: 20 * 1024 * 1024, turnstileSiteKey: '' };
-    let turnstileToken = '';
-    let widgetId;
-
-    fetch('/api/config').then((r) => r.json()).then((c) => {
-      config = c;
-      const render = () => {
-        if (!config.turnstileSiteKey) return;
-        widgetId = turnstile.render('#turnstile', {
-          sitekey: config.turnstileSiteKey,
-          theme: 'dark',
-          callback: (t) => (turnstileToken = t),
-          'expired-callback': () => (turnstileToken = ''),
-        });
-      };
-      if (window.turnstile) render();
-      else document.querySelector('script[src*="turnstile"]').addEventListener('load', render);
-    });
-
-    form.photos.addEventListener('change', () => {
-      const box = $('previews');
-      box.querySelectorAll('img').forEach((img) => URL.revokeObjectURL(img.src));
-      box.replaceChildren(
-        ...[...form.photos.files].slice(0, 60).map((f) => {
-          const img = new Image();
-          img.src = URL.createObjectURL(f);
-          img.alt = f.name;
-          return img;
-        })
-      );
-      const n = form.photos.files.length;
-      $('file-hint').textContent = n
-        ? `${n} photo${n === 1 ? '' : 's'} selected.`
-        : 'Up to 50 photos, 20 MB each. JPEG, PNG or WebP.';
-    });
-
-    function validate() {
-      const files = [...form.photos.files];
-      if (!form.name.value.trim()) return 'Please enter your name.';
-      if (!form.email.checkValidity() || !form.email.value) return 'Please enter a valid email address.';
-      if (!form.event.value.trim()) return 'Please tell us which event the photos are from.';
-      if (!files.length) return 'Please choose at least one photo.';
-      if (files.length > config.maxFiles) return `Please choose ${config.maxFiles} photos or fewer.`;
-      const bad = files.find((f) => !['image/jpeg', 'image/png', 'image/webp'].includes(f.type));
-      if (bad) return `${bad.name} isn't a JPEG, PNG or WebP photo.`;
-      const big = files.find((f) => f.size > config.maxFileBytes);
-      if (big) return `${big.name} is larger than 20 MB.`;
-      if (!form.consent.checked) return 'Please confirm you have permission to share these photos.';
-      if (config.turnstileSiteKey && !turnstileToken) return 'Please complete the bot check.';
-      return '';
-    }
-
-    async function call(url, options) {
-      const res = await fetch(url, options);
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Upload failed (HTTP ${res.status}).`);
-      return body;
-    }
-
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      $('error').textContent = '';
-      const problem = validate();
-      if (problem) return ($('error').textContent = problem);
-
-      const files = [...form.photos.files];
-      const btn = $('submit-btn');
-      btn.disabled = true;
-      form.querySelectorAll('input, textarea').forEach((el) => (el.disabled = true));
-      $('status').hidden = false;
-      $('progress').max = files.length;
-      $('progress').value = 0;
-      $('status-text').textContent = 'Starting upload…';
-
-      try {
-        const { id, token } = await call('/api/submissions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: form.name.value,
-            callsign: form.callsign.value,
-            email: form.email.value,
-            event: form.event.value,
-            event_date: form.event_date.value,
-            notes: form.notes.value,
-            file_count: files.length,
-            consent: form.consent.checked,
-            turnstile: turnstileToken,
-          }),
-        });
-
-        const qs = `token=${encodeURIComponent(token)}`;
-        for (const [i, file] of files.entries()) {
-          $('status-text').textContent = `Uploading photo ${i + 1} of ${files.length}…`;
-          await call(`/api/submissions/${id}/files?${qs}&name=${encodeURIComponent(file.name)}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': file.type },
-            body: file,
-          });
-          $('progress').value = i + 1;
-        }
-
-        const { count } = await call(`/api/submissions/${id}/complete?${qs}`, { method: 'POST' });
-        form.hidden = true;
-        $('done').hidden = false;
-        $('done-text').textContent =
-          `We received ${count} photo${count === 1 ? '' : 's'}. An officer will review them and add them to the gallery.`;
-      } catch (err) {
-        $('error').textContent = err.message + ' Please try again.';
-        $('status').hidden = true;
-        btn.disabled = false;
-        form.querySelectorAll('input, textarea').forEach((el) => (el.disabled = false));
-        if (widgetId !== undefined) {
-          turnstile.reset(widgetId);
-          turnstileToken = '';
-        }
-      }
-    });
-  </script>
+  <script src="/submit.js"></script>
 </body>
 </html>

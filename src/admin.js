@@ -1,38 +1,43 @@
 // Admin routes under /admin/api/. Every one needs the club Google login
 // (checked in index.js before these run).
 
-import { copyPhotoFiles, deletePhotoFiles, previewResponse, publishPhoto } from "./images.js";
+import { removeSubmission } from "./cleanup.js";
+import { copyPhotoFiles, deletePhotoFiles, filesNotCopied, previewResponse, publishPhoto } from "./images.js";
 import {
-  ALLOWED_TYPES,
   HttpError,
-  MAX_FILE_BYTES,
   clean,
   isDate,
   isSlug,
   json,
   randomToken,
   readJson,
+  readPhoto,
   slugify,
+  UPLOAD_WINDOW_MINUTES,
 } from "./lib.js";
 
 // ---- Submissions ----------------------------------------------------------
 
-/** GET /admin/api/submissions[?all=1]: pending (or all) submissions with their uploads */
+/**
+ * GET /admin/api/submissions: waiting for review, with their uploads.
+ * ?view=finished: fully reviewed, plus uploads that were never completed.
+ */
 export async function listSubmissions(request, env) {
-  const all = new URL(request.url).searchParams.get("all") === "1";
+  const finished = new URL(request.url).searchParams.get("view") === "finished";
   const { results: subs } = await env.DB.prepare(
     `SELECT id, name, callsign, email, event, event_date, notes, expected_files, status, created_at
      FROM submissions
-     WHERE ${all ? "status != 'uploading' OR created_at < datetime('now', '-1 day')" : "status = 'pending'"}
+     WHERE ${finished ? `status = 'done' OR (status = 'uploading' AND created_at < datetime('now', '-${UPLOAD_WINDOW_MINUTES} minutes'))` : "status = 'pending'"}
      ORDER BY created_at DESC, id DESC LIMIT 200`
   ).all();
   if (!subs.length) return json([]);
 
+  // The ids go in as one JSON value: D1 allows only 100 bound values per query.
   const { results: uploads } = await env.DB.prepare(
     `SELECT id, submission_id, original_name, size, status FROM uploads
-     WHERE submission_id IN (${subs.map(() => "?").join(",")}) ORDER BY id`
+     WHERE submission_id IN (SELECT value FROM json_each(?)) ORDER BY id`
   )
-    .bind(...subs.map((s) => s.id))
+    .bind(JSON.stringify(subs.map((s) => s.id)))
     .all();
   const bySub = Map.groupBy(uploads, (u) => u.submission_id);
   return json(subs.map((s) => ({ ...s, uploads: bySub.get(s.id) ?? [] })));
@@ -58,10 +63,9 @@ export async function previewUpload(env, id) {
 /** Marks a submission done once none of its uploads are pending. */
 async function settleSubmission(env, submissionId) {
   await env.DB.prepare(
-    `UPDATE submissions SET status = CASE
-       WHEN EXISTS (SELECT 1 FROM uploads WHERE submission_id = ?1 AND status = 'pending') THEN 'pending'
-       ELSE 'done' END
-     WHERE id = ?1 AND status IN ('pending', 'done')`
+    `UPDATE submissions SET status = 'done', finished_at = datetime('now')
+     WHERE id = ?1 AND status = 'pending'
+       AND NOT EXISTS (SELECT 1 FROM uploads WHERE submission_id = ?1 AND status = 'pending')`
   )
     .bind(submissionId)
     .run();
@@ -76,23 +80,32 @@ export async function approveUpload(request, env, id) {
   const { album } = await readJson(request);
   const upload = await getUpload(env, id);
   if (upload.status === "approved") throw new HttpError(409, "This photo is already in the gallery.");
-  const exists = await env.DB.prepare("SELECT 1 FROM albums WHERE slug = ?").bind(album ?? "").first();
+  const exists = await env.DB.prepare("SELECT 1 FROM albums WHERE slug = ?").bind(String(album ?? "")).first();
   if (!exists) throw new HttpError(400, "Choose an album first.");
 
   // Unique within the album because the upload id is in it.
   const file = `${slugify(upload.original_name.replace(/\.[^.]*$/, ""), 40) || "photo"}-${upload.id}`;
   const { width, height } = await publishPhoto(env, await readOriginal(env, upload), album, file);
 
-  const photo = await env.DB.prepare(
-    `INSERT INTO photos (album_slug, file, width, height, sort, upload_id)
-     VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(sort), 0) + 1 FROM photos WHERE album_slug = ?1), ?5)
-     RETURNING id, file, width, height`
-  )
-    .bind(album, file, width, height, upload.id)
-    .first();
-  await env.DB.prepare("UPDATE uploads SET status = 'approved' WHERE id = ?").bind(id).run();
+  // One transaction, and only while the upload isn't approved yet, so two
+  // officers can't both add the same photo.
+  const [{ results }] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO photos (album_slug, file, width, height, sort, upload_id)
+       SELECT ?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(sort), 0) + 1 FROM photos WHERE album_slug = ?1), ?5
+       WHERE EXISTS (SELECT 1 FROM uploads WHERE id = ?5 AND status != 'approved')
+       RETURNING id, file, width, height`
+    ).bind(album, file, width, height, id),
+    env.DB.prepare("UPDATE uploads SET status = 'approved' WHERE id = ?").bind(id),
+  ]);
+  if (!results.length) {
+    // Same album means same files, which now belong to the other approval.
+    const taken = await env.DB.prepare("SELECT 1 FROM photos WHERE album_slug = ? AND file = ?").bind(album, file).first();
+    if (!taken) await deletePhotoFiles(env, album, [file]);
+    throw new HttpError(409, "This photo is already in the gallery.");
+  }
   await settleSubmission(env, upload.submission_id);
-  return json(photo);
+  return json(results[0]);
 }
 
 /** PATCH /admin/api/uploads/:id  { status: "rejected" | "pending" } */
@@ -103,7 +116,7 @@ export async function updateUpload(request, env, id) {
   if (upload.status === "approved") throw new HttpError(409, "Delete the photo from its album instead.");
   await env.DB.prepare("UPDATE uploads SET status = ? WHERE id = ?").bind(status, id).run();
   if (status === "pending")
-    await env.DB.prepare("UPDATE submissions SET status = 'pending' WHERE id = ? AND status = 'done'")
+    await env.DB.prepare("UPDATE submissions SET status = 'pending', finished_at = NULL WHERE id = ? AND status = 'done'")
       .bind(upload.submission_id)
       .run();
   else await settleSubmission(env, upload.submission_id);
@@ -112,13 +125,7 @@ export async function updateUpload(request, env, id) {
 
 /** DELETE /admin/api/submissions/:id: removes the originals. Approved photos stay in their albums. */
 export async function deleteSubmission(env, id) {
-  const { results } = await env.DB.prepare("SELECT inbox_key FROM uploads WHERE submission_id = ?").bind(id).all();
-  if (results.length) await env.INBOX.delete(results.map((r) => r.inbox_key));
-  await env.DB.batch([
-    env.DB.prepare("UPDATE photos SET upload_id = NULL WHERE upload_id IN (SELECT id FROM uploads WHERE submission_id = ?)").bind(id),
-    env.DB.prepare("DELETE FROM uploads WHERE submission_id = ?").bind(id),
-    env.DB.prepare("DELETE FROM submissions WHERE id = ?").bind(id),
-  ]);
+  await removeSubmission(env, id);
   return json({ ok: true });
 }
 
@@ -152,7 +159,7 @@ function albumFields(body, { partial }) {
   if ("description" in body) out.description = clean(body.description, 2000);
   if ("published" in body) out.published = body.published ? 1 : 0;
   if ("pinned" in body) out.pinned = body.pinned ? 1 : 0;
-  if ("cover_photo_id" in body) out.cover_photo_id = body.cover_photo_id == null ? null : Number(body.cover_photo_id);
+  if ("cover_photo_id" in body) out.cover_photo_id = Number.isInteger(body.cover_photo_id) ? body.cover_photo_id : null;
   return out;
 }
 
@@ -209,31 +216,74 @@ export async function copyForRename(request, env, slug, id) {
   return json({ ok: true });
 }
 
-/** POST /admin/api/albums/:slug/rename  { to }: call after every photo is copied */
+/**
+ * POST /admin/api/albums/:slug/rename  { to }: call after the photos are copied.
+ * Photos added since the page loaded aren't copied yet: their ids come back as
+ * { missing: [...] } and nothing changes until they are.
+ */
 export async function finishRename(request, env, slug) {
   const to = await renameTarget(env, slug, await readJson(request));
-  const { results } = await env.DB.prepare("SELECT file FROM photos WHERE album_slug = ?").bind(slug).all();
+  const { results } = await env.DB.prepare("SELECT id, file FROM photos WHERE album_slug = ?").bind(slug).all();
+  const files = results.map((r) => r.file);
+  const missing = new Set(await filesNotCopied(env, slug, to, files));
+  if (missing.size) return json({ missing: results.filter((r) => missing.has(r.file)).map((r) => r.id) });
+
   // One transaction; the new album row has to exist before photos point at it.
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO albums (slug, title, date, description, cover_photo_id, published, pinned, created_at)
-       SELECT ?, title, date, description, cover_photo_id, published, pinned, created_at FROM albums WHERE slug = ?`
-    ).bind(to, slug),
-    env.DB.prepare("UPDATE photos SET album_slug = ? WHERE album_slug = ?").bind(to, slug),
-    env.DB.prepare("DELETE FROM albums WHERE slug = ?").bind(slug),
-  ]);
-  await deletePhotoFiles(env, slug, results.map((r) => r.file));
+  // Only the photos checked above move. If another was added in between, the
+  // old album row can't be deleted and everything is rolled back.
+  try {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO albums (slug, title, date, description, cover_photo_id, published, pinned, created_at)
+         SELECT ?, title, date, description, cover_photo_id, published, pinned, created_at FROM albums WHERE slug = ?`
+      ).bind(to, slug),
+      env.DB.prepare("UPDATE photos SET album_slug = ? WHERE album_slug = ? AND id IN (SELECT value FROM json_each(?))").bind(
+        to,
+        slug,
+        JSON.stringify(results.map((r) => r.id))
+      ),
+      env.DB.prepare("DELETE FROM albums WHERE slug = ?").bind(slug),
+    ]);
+  } catch (err) {
+    if (/FOREIGN KEY/i.test(err.message))
+      throw new HttpError(409, "A photo was added to the album during the move, so nothing was moved. Please try again.");
+    throw err;
+  }
+  await deletePhotoFiles(env, slug, files);
   return json({ slug: to });
 }
+
+// A photo deleted from an album leaves its submitted original marked rejected,
+// so it doesn't come back for review by itself but can still be put back.
+const REJECT_ORIGINALS = "UPDATE uploads SET status = 'rejected' WHERE id IN (SELECT upload_id FROM photos WHERE";
 
 /** DELETE /admin/api/albums/:slug: deletes the album and all its photos */
 export async function deleteAlbum(env, slug) {
   const { results } = await env.DB.prepare("SELECT file FROM photos WHERE album_slug = ?").bind(slug).all();
-  await deletePhotoFiles(env, slug, results.map((r) => r.file));
+  const cachePurged = await deletePhotoFiles(env, slug, results.map((r) => r.file));
   await env.DB.batch([
+    env.DB.prepare(`${REJECT_ORIGINALS} album_slug = ?)`).bind(slug),
     env.DB.prepare("DELETE FROM photos WHERE album_slug = ?").bind(slug),
     env.DB.prepare("DELETE FROM albums WHERE slug = ?").bind(slug),
   ]);
+  return json({ ok: true, cachePurged });
+}
+
+/**
+ * PUT /admin/api/albums/:slug/order  { ids: [3, 1, 2] }
+ * Saves the order of the whole album at once. Photos not listed (just added by
+ * someone else) go last.
+ */
+export async function orderPhotos(request, env, slug) {
+  const { ids } = await readJson(request);
+  if (!Array.isArray(ids) || !ids.every(Number.isInteger)) throw new HttpError(400, "Invalid photo order");
+  const list = JSON.stringify(ids);
+  await env.DB.prepare(
+    `UPDATE photos SET sort = COALESCE((SELECT key + 1 FROM json_each(?1) WHERE value = photos.id), ?2 + sort)
+     WHERE album_slug = ?3`
+  )
+    .bind(list, ids.length, slug)
+    .run();
   return json({ ok: true });
 }
 
@@ -246,14 +296,7 @@ export async function addPhoto(request, env, slug) {
   const exists = await env.DB.prepare("SELECT 1 FROM albums WHERE slug = ?").bind(slug).first();
   if (!exists) throw new HttpError(404, "Album not found");
 
-  const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
-  if (!ALLOWED_TYPES.includes(type)) throw new HttpError(415, "Only JPEG, PNG and WebP photos can be added.");
-  const size = Number(request.headers.get("Content-Length"));
-  if (size > MAX_FILE_BYTES) throw new HttpError(413, "That photo is larger than 20 MB.");
-  const bytes = await request.arrayBuffer();
-  if (!bytes.byteLength) throw new HttpError(400, "The photo is empty.");
-  if (bytes.byteLength > MAX_FILE_BYTES) throw new HttpError(413, "That photo is larger than 20 MB.");
-
+  const { bytes } = await readPhoto(request);
   const name = clean(new URL(request.url).searchParams.get("name") || "photo", 200);
   const file = `${slugify(name.replace(/\.[^.]*$/, ""), 40) || "photo"}-${randomToken().slice(0, 8)}`;
   const { width, height } = await publishPhoto(env, bytes, slug, file);
@@ -268,13 +311,12 @@ export async function addPhoto(request, env, slug) {
   return json(photo);
 }
 
-/** PATCH /admin/api/photos/:id  { alt?, caption?, sort? } */
+/** PATCH /admin/api/photos/:id  { alt?, caption? } */
 export async function updatePhoto(request, env, id) {
   const body = await readJson(request);
   const fields = {};
   if ("alt" in body) fields.alt = clean(body.alt, 300);
   if ("caption" in body) fields.caption = clean(body.caption, 500);
-  if ("sort" in body) fields.sort = Math.trunc(Number(body.sort)) || 0;
   const cols = Object.keys(fields);
   if (!cols.length) return json({ ok: true });
   const { meta } = await env.DB.prepare(`UPDATE photos SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`)
@@ -288,12 +330,13 @@ export async function updatePhoto(request, env, id) {
 export async function deletePhoto(env, id) {
   const photo = await env.DB.prepare("SELECT album_slug, file FROM photos WHERE id = ?").bind(id).first();
   if (!photo) throw new HttpError(404, "Photo not found");
-  await deletePhotoFiles(env, photo.album_slug, [photo.file]);
+  const cachePurged = await deletePhotoFiles(env, photo.album_slug, [photo.file]);
   await env.DB.batch([
+    env.DB.prepare(`${REJECT_ORIGINALS} id = ?)`).bind(id),
     env.DB.prepare("UPDATE albums SET cover_photo_id = NULL WHERE cover_photo_id = ?").bind(id),
     env.DB.prepare("DELETE FROM photos WHERE id = ?").bind(id),
   ]);
-  return json({ ok: true });
+  return json({ ok: true, cachePurged });
 }
 
 /** POST /admin/api/rebuild: asks w4trc.org to rebuild so changes go live */

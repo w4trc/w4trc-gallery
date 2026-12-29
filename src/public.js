@@ -2,11 +2,10 @@
 //
 // Submitting is three steps so large batches never hit request size limits:
 //   POST /api/submissions                       start (form fields + Turnstile)
-//   PUT  /api/submissions/:id/files?token&name  one request per photo
+//   PUT  /api/submissions/:id/files?token&n&name  one request per photo
 //   POST /api/submissions/:id/complete?token    finish and notify officers
 
 import {
-  ALLOWED_TYPES,
   HttpError,
   MAX_FILES,
   MAX_FILE_BYTES,
@@ -16,10 +15,12 @@ import {
   json,
   randomToken,
   readJson,
+  readPhoto,
   safeEqual,
   slugify,
   verifyTurnstile,
 } from "./lib.js";
+import { notifyOfficers } from "./notify.js";
 
 /** GET /api/gallery: every published album with its photos, pinned albums first, then newest first. */
 export async function gallery(env) {
@@ -97,79 +98,65 @@ export async function startSubmission(request, env) {
   return json({ id: row.id, token });
 }
 
-/** Loads a submission that is still accepting files and checks its token. */
-async function openSubmission(env, id, token) {
+/** Loads a submission and checks its token. */
+async function getSubmission(env, id, token) {
   const sub = await env.DB.prepare(
     `SELECT *, (julianday('now') - julianday(created_at)) * 1440 AS age_minutes FROM submissions WHERE id = ?`
   )
     .bind(id)
     .first();
   if (!sub || !token || !(await safeEqual(token, sub.upload_token))) throw new HttpError(403, "Invalid upload session");
-  if (sub.status !== "uploading" || sub.age_minutes > UPLOAD_WINDOW_MINUTES)
-    throw new HttpError(409, "This upload session has closed. Please start a new submission.");
   return sub;
 }
+
+const isOpen = (sub) => sub.status === "uploading" && sub.age_minutes <= UPLOAD_WINDOW_MINUTES;
+const CLOSED = "This upload session has closed. Please start a new submission.";
 
 const countUploads = async (env, id) =>
   (await env.DB.prepare("SELECT COUNT(*) AS n FROM uploads WHERE submission_id = ?").bind(id).first()).n;
 
-/** PUT /api/submissions/:id/files?token=T&name=photo.jpg (body: one image) */
+/**
+ * PUT /api/submissions/:id/files?token=T&n=3&name=photo.jpg (body: one image)
+ * n is the photo's place in the batch, from 1. Sending the same n again is
+ * safe, so the form can retry when it never saw the answer.
+ */
 export async function uploadFile(request, env, id) {
-  const url = new URL(request.url);
-  const sub = await openSubmission(env, id, url.searchParams.get("token"));
+  const { searchParams } = new URL(request.url);
+  const sub = await getSubmission(env, id, searchParams.get("token"));
+  if (!isOpen(sub)) throw new HttpError(409, CLOSED);
+  const n = Number(searchParams.get("n"));
+  if (!Number.isInteger(n) || n < 1 || n > sub.expected_files) throw new HttpError(400, "Invalid photo number");
 
-  const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
-  if (!ALLOWED_TYPES.includes(type)) throw new HttpError(415, "Only JPEG, PNG and WebP photos can be uploaded.");
-  const size = Number(request.headers.get("Content-Length"));
-  if (!size) throw new HttpError(411, "Missing file size");
-  if (size > MAX_FILE_BYTES) throw new HttpError(413, "That photo is larger than 20 MB.");
+  if (await env.DB.prepare("SELECT 1 FROM uploads WHERE submission_id = ? AND seq = ?").bind(id, n).first())
+    return json({ ok: true });
 
-  const n = await countUploads(env, id);
-  if (n >= sub.expected_files) throw new HttpError(409, "All the photos for this submission are already uploaded.");
-
-  const originalName = clean(url.searchParams.get("name") || "photo", 200);
+  const { bytes, type } = await readPhoto(request);
+  const originalName = clean(searchParams.get("name") || "photo", 200);
   const ext = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[type];
-  const key = `submissions/${id}/${String(n + 1).padStart(2, "0")}-${slugify(originalName.replace(/\.[^.]*$/, ""), 50) || "photo"}.${ext}`;
+  const key = `submissions/${id}/${String(n).padStart(2, "0")}-${slugify(originalName.replace(/\.[^.]*$/, ""), 50) || "photo"}.${ext}`;
 
-  // R2 checks the body against Content-Length, so a lying client fails here.
-  const obj = await env.INBOX.put(key, request.body, { httpMetadata: { contentType: type } });
+  await env.INBOX.put(key, bytes, { httpMetadata: { contentType: type } });
   await env.DB.prepare(
-    "INSERT INTO uploads (submission_id, inbox_key, original_name, content_type, size) VALUES (?, ?, ?, ?, ?)"
+    `INSERT INTO uploads (submission_id, seq, inbox_key, original_name, content_type, size) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (submission_id, seq) DO NOTHING`
   )
-    .bind(id, key, originalName, type, obj.size)
+    .bind(id, n, key, originalName, type, bytes.byteLength)
     .run();
 
   return json({ ok: true });
 }
 
-/** POST /api/submissions/:id/complete?token=T */
+/** POST /api/submissions/:id/complete?token=T. Safe to repeat: officers are told once. */
 export async function completeSubmission(request, env, ctx, id) {
-  const url = new URL(request.url);
-  const sub = await openSubmission(env, id, url.searchParams.get("token"));
+  const sub = await getSubmission(env, id, new URL(request.url).searchParams.get("token"));
   const n = await countUploads(env, id);
+  if (sub.status !== "uploading") return json({ ok: true, count: n });
+  if (!isOpen(sub)) throw new HttpError(409, CLOSED);
   if (n === 0) throw new HttpError(400, "No photos were uploaded.");
 
-  await env.DB.prepare("UPDATE submissions SET status = 'pending' WHERE id = ?").bind(id).run();
-
-  if (env.DISCORD_WEBHOOK_URL) {
-    const embed = {
-      title: `Gallery photos #${id}: ${n} photo${n === 1 ? "" : "s"} to review`,
-      url: new URL("/admin", request.url).href,
-      color: 0xf59e0b,
-      fields: [
-        { name: "From", value: sub.callsign ? `${sub.name} (${sub.callsign})` : sub.name, inline: true },
-        { name: "Event", value: sub.event + (sub.event_date ? ` (${sub.event_date})` : ""), inline: true },
-        ...(sub.notes ? [{ name: "Notes", value: sub.notes.slice(0, 1024) }] : []),
-      ],
-    };
-    ctx.waitUntil(
-      fetch(env.DISCORD_WEBHOOK_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: "W4TRC Gallery", embeds: [embed] }),
-      })
-    );
-  }
-
+  const { meta } = await env.DB.prepare("UPDATE submissions SET status = 'pending' WHERE id = ? AND status = 'uploading'")
+    .bind(id)
+    .run();
+  if (meta.changes) ctx.waitUntil(notifyOfficers(env, id));
   return json({ ok: true, count: n });
 }

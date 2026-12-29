@@ -28,6 +28,7 @@ const env = {
     prepare(sql) { queries.push(sql); return statement; },
     batch: async (list) => list.map(() => ({ results: [] })),
   },
+  INBOX: { list: async () => ({ objects: [], truncated: false }) },
 };
 beforeEach(() => { queries = []; });
 
@@ -38,7 +39,7 @@ const adminRoutes = [
   ["GET", "/admin/api/submissions"], ["DELETE", "/admin/api/submissions/1"],
   ["GET", "/admin/api/uploads/1/preview"], ["POST", "/admin/api/uploads/1/approve"], ["PATCH", "/admin/api/uploads/1"],
   ["GET", "/admin/api/albums"], ["POST", "/admin/api/albums"], ["PATCH", "/admin/api/albums/a"], ["DELETE", "/admin/api/albums/a"],
-  ["POST", "/admin/api/albums/a/rename"], ["POST", "/admin/api/albums/a/rename/photos/1"], ["POST", "/admin/api/albums/a/photos"],
+  ["POST", "/admin/api/albums/a/rename"], ["POST", "/admin/api/albums/a/rename/photos/1"], ["POST", "/admin/api/albums/a/photos"], ["PUT", "/admin/api/albums/a/order"],
   ["PATCH", "/admin/api/photos/1"], ["DELETE", "/admin/api/photos/1"], ["POST", "/admin/api/rebuild"],
 ];
 async function assertClosed({ headers, ...options } = {}) {
