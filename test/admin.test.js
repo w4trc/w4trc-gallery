@@ -33,7 +33,7 @@ const env = {
 beforeEach(() => { queries = []; });
 
 const call = (method, path, { headers = {}, site = SITE, vars = {} } = {}) =>
-  worker.fetch(new Request(site + path, { method, headers }), { ...env, ...vars }, {});
+  worker.fetch(new Request(site + path, { method, headers }), { ...env, ...vars }, { waitUntil() {} });
 
 const adminRoutes = [
   ["GET", "/admin/api/submissions"], ["DELETE", "/admin/api/submissions/1"],

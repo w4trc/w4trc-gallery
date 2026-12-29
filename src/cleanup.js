@@ -1,5 +1,10 @@
-// Removing submissions and their originals, by hand from the admin page or on
-// the daily schedule (see triggers in wrangler.jsonc).
+// Removing submissions and their originals, by hand from the admin page or in
+// the daily run.
+//
+// The daily run has no cron trigger: the club's Cloudflare account is on the
+// free plan, whose 5 triggers are all used by other Workers. It starts
+// when w4trc.org reads /api/gallery for its daily rebuild instead, or when
+// someone opens the upload form (/api/config).
 
 import { notifyOfficers } from "./notify.js";
 
@@ -34,8 +39,23 @@ export async function removeSubmission(env, id) {
   ]);
 }
 
+/** Starts the daily run unless one started in the last 20 hours. Never throws. */
+export async function cleanupIfDue(env) {
+  try {
+    // One statement, so two requests at the same moment can't both start it.
+    const due = await env.DB.prepare(
+      `INSERT INTO job_runs (name, ran_at) VALUES ('cleanup', datetime('now'))
+       ON CONFLICT (name) DO UPDATE SET ran_at = excluded.ran_at WHERE ran_at < datetime('now', '-20 hours')
+       RETURNING name`
+    ).first();
+    if (due) await dailyCleanup(env);
+  } catch (err) {
+    console.error("Daily cleanup failed:", err);
+  }
+}
+
 /** The daily run: removes old submissions and repeats Discord notices that failed. */
-export async function dailyCleanup(env) {
+async function dailyCleanup(env) {
   const { results: old } = await env.DB.prepare(
     `SELECT id FROM submissions
      WHERE (status = 'uploading' AND created_at < datetime('now', ?))

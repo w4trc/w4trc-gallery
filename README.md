@@ -19,7 +19,7 @@ If a photo can't be added, the rest carry on and the reason is shown on that pho
 
 ## How long things are kept
 
-A daily job (`src/cleanup.js`, 08:17 UTC) deletes:
+A daily job (`src/cleanup.js`) runs when w4trc.org reads `/api/gallery` for its daily rebuild or someone opens the upload form, at most once every 20 hours. It needs no cron trigger, because the account's 5 free ones are taken. It deletes:
 
 - originals and the sender's details, 90 days after the last photo of a submission was approved or rejected
 - uploads that were never finished, 7 days after they started

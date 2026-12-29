@@ -192,7 +192,7 @@ test("the daily run removes only what is old enough", async () => {
   const waitingLong = (await submit("a.jpg")).id;
   age(oldDone, "finished_at", 91); age(newDone, "finished_at", 89); age(newDone, "created_at", 200);
   age(oldOpen, "created_at", 8); age(newOpen, "created_at", 6); age(waitingLong, "created_at", 400);
-  await worker.scheduled({}, env);
+  await call("GET", "/api/gallery");
   assert.deepEqual(rows("SELECT id FROM submissions ORDER BY id").map((r) => r.id), [newDone, newOpen, waitingLong]);
   assert.equal(env.INBOX.files.size, 3);
 });
@@ -202,10 +202,29 @@ test("a failed Discord notice is sent again by the daily run, once", async () =>
   await submit("a.jpg");
   discordOk = true;
   sent = [];
-  await worker.scheduled({}, env);
-  await worker.scheduled({}, env);
+  await call("GET", "/api/gallery");
+  await call("GET", "/api/gallery");
   assert.equal(sent.length, 1);
   assert.equal(sent[0].body.embeds[0].url, "https://gallery.test/admin");
+});
+
+test("the daily run starts at most once a day, and never breaks the album list", async () => {
+  const unfinished = async () => {
+    const { id } = await begin(1);
+    env.DB.raw.prepare("UPDATE submissions SET created_at = datetime('now', '-8 days') WHERE id = ?").run(id);
+  };
+  const left = () => rows("SELECT id FROM submissions").length;
+  await unfinished();
+  await call("GET", "/api/gallery");
+  assert.equal(left(), 0);
+  await unfinished();
+  await call("GET", "/api/gallery");
+  assert.equal(left(), 1);
+  env.DB.raw.exec("UPDATE job_runs SET ran_at = datetime('now', '-21 hours')");
+  await call("GET", "/api/gallery");
+  assert.equal(left(), 0);
+  env.DB.raw.exec("DROP TABLE job_runs");
+  assert.equal((await call("GET", "/api/gallery")).status, 200);
 });
 
 test("impossible dates and malformed requests are refused", async () => {
