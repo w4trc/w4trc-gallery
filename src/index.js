@@ -13,15 +13,15 @@
 import * as admin from "./admin.js";
 import { HttpError, json, requireAdmin } from "./lib.js";
 import * as pub from "./public.js";
-import { dailyCleanup } from "./cleanup.js";
+import { cleanupIfDue } from "./cleanup.js";
 
 const ID = "(\\d+)";
 const SLUG = "([a-z0-9-]+)";
 
 // [method, path pattern, handler(request, env, ctx, ...captures), admin?]
 const routes = [
-  ["GET", "/api/gallery", (req, env) => pub.gallery(env)],
-  ["GET", "/api/config", (req, env) => pub.config(env)],
+  ["GET", "/api/gallery", (req, env, ctx) => (ctx.waitUntil(cleanupIfDue(env)), pub.gallery(env))],
+  ["GET", "/api/config", (req, env, ctx) => (ctx.waitUntil(cleanupIfDue(env)), pub.config(env))],
   ["POST", "/api/submissions", (req, env) => pub.startSubmission(req, env)],
   ["PUT", `/api/submissions/${ID}/files`, (req, env, ctx, id) => pub.uploadFile(req, env, +id)],
   ["POST", `/api/submissions/${ID}/complete`, (req, env, ctx, id) => pub.completeSubmission(req, env, ctx, +id)],
@@ -82,9 +82,5 @@ export default {
       console.error(err);
       return json({ error: "Something went wrong. Please try again." }, 500);
     }
-  },
-
-  async scheduled(event, env) {
-    await dailyCleanup(env);
   },
 };

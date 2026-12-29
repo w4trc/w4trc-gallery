@@ -17,9 +17,6 @@
   // file there go to the Worker.
   "assets": { "directory": "./public", "html_handling": "drop-trailing-slash" },
 
-  // Daily: deletes old submissions and repeats failed Discord notices (src/cleanup.js)
-  "triggers": { "crons": ["17 8 * * *"] },
-
   "d1_databases": [
     {
       "binding": "DB",
